@@ -80,6 +80,12 @@ input::-webkit-outer-spin-button,input::-webkit-inner-spin-button{-webkit-appear
 .card.complete .num{background:var(--done);color:var(--surface)}
 .ct{flex:1;min-width:0}
 .ct h2{font-family:var(--display);font-weight:700;font-size:21px;line-height:1.1;margin:0;text-transform:uppercase}
+.xname{font:700 19px var(--display);text-transform:uppercase;letter-spacing:.01em;padding:6px 8px}
+.xname::placeholder{text-transform:none;font:500 15px var(--body)}
+.num.x{background:var(--gold);color:var(--on-gold)}
+.setbar{flex-wrap:wrap}
+.setbar .ghost{white-space:nowrap}
+.addx{width:100%;border:1.5px dashed var(--gold);background:none;color:var(--gold);font:800 16px var(--display);letter-spacing:.06em;text-transform:uppercase;padding:14px;border-radius:var(--r);cursor:pointer}
 .target{font-family:var(--display);font-weight:700;color:var(--gold);font-size:16px;white-space:nowrap}
 .last{font-size:12.5px;color:var(--muted);margin-top:2px;font-variant-numeric:tabular-nums}
 .last strong{color:var(--ink);font-weight:600}
@@ -502,15 +508,46 @@ function renderTrain(){
       <div class="setbar"><button class="ghost" data-add="${key}">+ Add set</button>${rows.length>sets?`<button class="ghost" data-rm="${key}">− Remove set</button>`:""}</div>
     </section>`;
   }).join("");
+  const extras = (cur.extra||[]).map((x,i)=>{
+    const key=x.key, rows=cur.ex[key]||[], last=lastExtra(day, x.name, cur.id);
+    const lastTxt = !x.name.trim() ? "Type the exercise name" : last ? `Last (${fmtDate(last.date)}): <strong>${last.rows.filter(r=>r.kg!==""||r.reps!=="").map(r=>`${r.kg||"–"}kg × ${r.reps||"–"}`).join(", ")}</strong>` : "First time logging this one";
+    return `<section class="card ${rows.length&&rows.every(r=>r.done)?"complete":""}" data-k="${key}">
+      <div class="ch"><div class="num x">+</div>
+        <div class="ct"><input class="xname" id="${key}-name" data-xname="${key}" list="xnames" value="${esc(x.name)}" placeholder="Exercise name, e.g. Face Pulls" aria-label="Extra exercise ${i+1} name" autocomplete="off">
+        <div class="last">${lastTxt}</div></div></div>
+      <div class="sets"><div class="hd">Set</div><div class="hd">kg</div><div class="hd">Reps</div><div class="hd">Done</div>
+      ${rows.map((r,j)=>{
+        const pr = last?.rows[j];
+        return `<div class="sn">${j+1}</div>
+        <input id="${key}-${j}-kg" class="${r.done?"row-done":""}" type="number" inputmode="decimal" step="0.5" data-k="${key}" data-j="${j}" data-f="kg" value="${r.kg}" placeholder="${pr?.kg||"kg"}" aria-label="Extra exercise set ${j+1} weight">
+        <input id="${key}-${j}-reps" class="${r.done?"row-done":""}" type="number" inputmode="numeric" data-k="${key}" data-j="${j}" data-f="reps" value="${r.reps}" placeholder="${pr?.reps||"reps"}" aria-label="Extra exercise set ${j+1} reps">
+        <button class="chk" data-k="${key}" data-j="${j}" aria-pressed="${r.done}" aria-label="Mark set ${j+1} done">${CHECK}</button>`;
+      }).join("")}</div>
+      <div class="setbar"><button class="ghost" data-add="${key}">+ Add set</button>${rows.length>1?`<button class="ghost" data-rm="${key}">− Remove set</button>`:""}
+        <button class="ghost ${confirmX===key?"danger":""}" data-rmx="${key}" style="margin-left:auto">${confirmX===key?"Tap again to remove":"Remove"}</button></div>
+    </section>`;
+  }).join("");
+  const names = [...new Set(sessions.flatMap(s=>(s.extra||[]).map(x=>x.name.trim())).filter(Boolean))];
+  const addHtml = `<button class="addx" id="addx">+ Add exercise</button><datalist id="xnames">${names.map(n=>`<option value="${esc(n)}"></option>`).join("")}</datalist>`;
   const f = p.fin;
   const finHtml = f ? `<section class="card finisher"><div class="eyebrow">Finisher</div>
     <h2 style="font:700 21px var(--display);text-transform:uppercase;margin:2px 0 0">${f[0]} · ${f[1]} min</h2><p>${f[2]}</p>
     <div class="frow"><div class="field"><label for="fin-mins">Minutes done</label><input id="fin-mins" type="number" inputmode="decimal" value="${cur.fin.mins}" placeholder="${f[1]}"></div>
     <button class="pill" id="fin-done" aria-pressed="${cur.fin.done}">${cur.fin.done?"Done ✓":"Mark done"}</button></div></section>` : "";
-  $("list").innerHTML = html + finHtml;
+  $("list").innerHTML = html + extras + addHtml + finHtml;
   $("finish").textContent = cur.finished ? "Workout finished" : "Finish workout";
   $("finish").disabled = cur.finished;
   updateProgress();
+}
+let confirmX = null;
+function lastExtra(d, name, excludeId){
+  const n = name.trim().toLowerCase(); if(!n) return null;
+  for(const s of finishedFor(d)){
+    if(s.id===excludeId) continue;
+    const x = (s.extra||[]).find(x=>x.name.trim().toLowerCase()===n);
+    if(x && (s.ex[x.key]||[]).some(r=>r.kg!==""||r.reps!=="")) return {date:s.date, rows:s.ex[x.key]};
+  }
+  return null;
 }
 function updateProgress(){
   let t=0,d=0; for(const k in cur.ex) for(const r of cur.ex[k]){ t++; if(r.done) d++; }
@@ -520,17 +557,32 @@ function updateProgress(){
 $("list").addEventListener("input", e=>{
   const el=e.target;
   if(el.dataset.f){ cur.ex[el.dataset.k][+el.dataset.j][el.dataset.f]=el.value; touch(); }
+  else if(el.dataset.xname){ const x=cur.extra.find(x=>x.key===el.dataset.xname); if(x){ x.name=el.value; touch(); } }
   else if(el.id==="fin-mins"){ cur.fin.mins=el.value; touch(); }
 });
+// refresh "last time" once a name is finished
+$("list").addEventListener("change", e=>{ if(e.target.dataset.xname) renderTrain(); });
 $("list").addEventListener("click", e=>{
   const b=e.target.closest("button"); if(!b) return;
+  if(b.id==="addx"){
+    const key="x"+Date.now(); cur.extra=cur.extra||[]; cur.extra.push({key, name:""});
+    cur.ex[key]=[{kg:"",reps:"",done:false},{kg:"",reps:"",done:false}];
+    confirmX=null; touch(); renderTrain(); $(`${key}-name`)?.focus(); return;
+  }
+  if(b.dataset.rmx){
+    const key=b.dataset.rmx;
+    if(confirmX!==key){ confirmX=key; renderTrain(); return; }
+    cur.extra=cur.extra.filter(x=>x.key!==key); delete cur.ex[key]; confirmX=null; touch(); renderTrain(); return;
+  }
+  if(confirmX){ confirmX=null; }
   if(b.classList.contains("chk")){
     const k=b.dataset.k, j=+b.dataset.j, r=cur.ex[k][j];
     r.done=!r.done;
     if(r.done){ // fill blanks from placeholders so a tick logs what you did
       const kg=$(`${k}-${j}-kg`), rp=$(`${k}-${j}-reps`);
-      if(r.kg===""&&kg.placeholder!=="kg") r.kg=kg.placeholder;
-      if(r.reps==="") r.reps=rp.placeholder;
+      const num = v => v!=="" && !isNaN(+v);
+      if(r.kg==="" && num(kg.placeholder)) r.kg=kg.placeholder;
+      if(r.reps==="" && num(rp.placeholder)) r.reps=rp.placeholder;
     }
     touch(); renderTrain();
   } else if(b.dataset.add){ const rows=cur.ex[b.dataset.add]; const l=rows[rows.length-1]; rows.push({kg:l?.kg||"",reps:"",done:false}); touch(); renderTrain(); }
@@ -605,7 +657,8 @@ function renderHist(){
   h += `<h3>All sessions</h3>`;
   if(!done.length) h += `<div class="empty">No finished workouts yet. Log your sets on the Train tab and tap <b>Finish workout</b>; they'll show up here with your top sets.</div>`;
   else h += `<div class="list" style="margin-top:0">` + done.map(s=>{
-    const lines = PLAN[s.day].ex.map(([n])=>{ const rs=(s.ex[slug(n)]||[]).filter(r=>r.done); return rs.length?`<div><span>${n}</span><span>${rs.map(r=>`${r.kg||0}×${r.reps||0}`).join(", ")}</span></div>`:""; }).join("");
+    const all = PLAN[s.day].ex.map(([n])=>[n, slug(n)]).concat((s.extra||[]).map(x=>[esc(x.name||"Extra exercise"), x.key]));
+    const lines = all.map(([n,k])=>{ const rs=(s.ex[k]||[]).filter(r=>r.done); return rs.length?`<div><span>${n}</span><span>${rs.map(r=>`${r.kg||0}×${r.reps||0}`).join(", ")}</span></div>`:""; }).join("");
     return `<section class="card"><div class="sess"><div><div class="k">Week ${weekOf(s)} · Day ${s.day} · ${PLAN[s.day].name}</div><div class="d">${longDate(s.date)}${s.bw?` · ${s.bw} kg BW`:""}</div></div>
       <div class="v"><strong>${vol(s).toLocaleString("en-GB")} kg</strong>volume</div></div>
       <details><summary>Sets</summary><div class="sess-detail">${lines||"No sets ticked"}${s.fin?.done?`<div><span>Finisher</span><span>${s.fin.mins} min</span></div>`:""}${s.notes?`<div><span>Notes</span><span style="text-align:right">${esc(s.notes)}</span></div>`:""}</div>
