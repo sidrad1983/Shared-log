@@ -45,6 +45,12 @@ h1{font-family:var(--display);font-weight:800;font-size:30px;line-height:1;margi
 .views button[data-who][aria-pressed="true"]{background:var(--gold);color:var(--on-gold)}
 .stamp{font-family:var(--display);font-weight:700;font-size:17px;letter-spacing:.04em;text-transform:uppercase;color:var(--gold);margin-top:4px;font-variant-numeric:tabular-nums}
 .wdate{width:150px}
+.weekrow{display:flex;align-items:center;gap:8px;margin-top:10px}
+.weekrow .lab{font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.weeks{display:grid;grid-template-columns:repeat(6,1fr);gap:4px;flex:1}
+.wk{border:1px solid var(--line);background:var(--surface);color:var(--muted);border-radius:8px;padding:6px 0;font:700 15px var(--display);cursor:pointer;font-variant-numeric:tabular-nums}
+.wk.has{color:var(--ink)}
+.wk[aria-pressed="true"]{background:var(--ink);border-color:var(--ink);color:var(--bg)}
 .days{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:12px}
 .day{border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:10px;padding:7px 4px 6px;cursor:pointer;text-align:center;font-family:var(--display)}
 .day b{display:block;font-size:11px;letter-spacing:.1em;color:var(--muted);font-weight:700}
@@ -188,6 +194,7 @@ img{max-width:100%}
     </div>
     <div class="whorow"><span class="lab">Lifter</span><div class="views" id="who" role="group" aria-label="Lifter">
       <button data-who="Chris" aria-pressed="true">Chris</button><button data-who="Gary" aria-pressed="false">Garry</button></div></div>
+    <div class="weekrow"><span class="lab">Week</span><div class="weeks" id="weeks" role="group" aria-label="Week"></div></div>
     <div class="days" id="days" role="group" aria-label="Training day"></div>
     <div class="prog" aria-hidden="true"><i id="progbar" style="width:0%"></i></div>
   </header>
@@ -416,16 +423,28 @@ function lastSets(d, key, excludeId){
 const longDate = iso => new Date(iso).toLocaleDateString("en-GB",{weekday:"long",day:"numeric",month:"long"});
 const ymd = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
 function fmtDate(iso){ const d=new Date(iso); return d.toLocaleDateString("en-GB",{weekday:"short",day:"numeric",month:"short"}); }
-function weekNo(){
-  const all = sorted(); if(!all.length) return 1;
-  const first = new Date(all[all.length-1].date); const w = Math.floor((Date.now()-first)/(7*864e5))+1;
-  return Math.max(1,w);
+/* Weeks: Week 1 is the Monday–Sunday week of the first workout either of you logged,
+   so Chris and Garry are always on the same week number. A session can also carry its own week. */
+const mondayOf = d => { const x=new Date(d); x.setHours(0,0,0,0); x.setDate(x.getDate()-((x.getDay()+6)%7)); return x; };
+function programStart(){
+  const ds = sessions.filter(s=>!s.fresh).map(s=>s.date).sort();
+  return ds.length ? mondayOf(ds[0]) : mondayOf(new Date());
+}
+const calWeek = iso => Math.max(1, Math.round((mondayOf(iso)-programStart())/(7*864e5))+1);
+const weekOf = s => s.week || calWeek(s.date);
+let week = 1;
+function weekNo(){ return week; }
+function renderWeeks(){
+  const used = new Set(sorted().map(weekOf));
+  const top = Math.max(6, week, ...used);
+  $("weeks").style.gridTemplateColumns = `repeat(${top},1fr)`;
+  $("weeks").innerHTML = Array.from({length:top},(_,i)=>i+1).map(w=>`<button class="wk ${used.has(w)?"has":""}" data-w="${w}" aria-pressed="${w===week}" aria-label="Week ${w}">${w}</button>`).join("");
 }
 function vol(s){ let v=0; for(const k in s.ex||{}) for(const r of s.ex[k]) if(r.done) v+=(+r.kg||0)*(+r.reps||0); return Math.round(v); }
 function newSession(d){
   const p = PLAN[d], ex={};
   for(const [n,sets] of p.ex) ex[slug(n)] = Array.from({length:sets},()=>({kg:"",reps:"",done:false}));
-  return {id:"s"+Date.now(), who, day:d, date:new Date().toISOString(), finished:false, bw:"", notes:"", ex, fin:{mins:"",done:false}, fresh:true};
+  return {id:"s"+Date.now(), who, week, day:d, date:new Date().toISOString(), finished:false, bw:"", notes:"", ex, fin:{mins:"",done:false}, fresh:true};
 }
 let saveT=null;
 function touch(){
@@ -439,13 +458,15 @@ function setStatus(t){ $("status").textContent = t; }
 
 /* ---------- train view ---------- */
 function pickSession(d){
-  const open = sorted().find(s=>s.day===d && !s.finished);
+  const open = sorted().find(s=>s.day===d && !s.finished && weekOf(s)===week);
   return open || newSession(d);
 }
 function renderDays(){
+  renderWeeks();
   $("days").innerHTML = Object.entries(PLAN).map(([d,p])=>{
     // date line: the in-progress session if there is one, else the last finished one
-    const open = sorted().find(s=>s.day===+d && !s.finished), last = finishedFor(+d)[0];
+    const inWeek = sorted().filter(s=>s.day===+d && weekOf(s)===week);
+    const open = inWeek.find(s=>!s.finished), last = inWeek.find(s=>s.finished);
     const short = iso => new Date(iso).toLocaleDateString("en-GB",{weekday:"short",day:"numeric"});
     const line = open ? `<i class="open">● ${short(open.date)}</i>` : last ? `<i class="done">✓ ${short(last.date)}</i>` : `<i>–</i>`;
     return `<button class="day" data-d="${d}" aria-pressed="${+d===day}"><b>Day ${d}</b><span>${p.name}</span>${line}</button>`;
@@ -585,7 +606,7 @@ function renderHist(){
   if(!done.length) h += `<div class="empty">No finished workouts yet. Log your sets on the Train tab and tap <b>Finish workout</b>; they'll show up here with your top sets.</div>`;
   else h += `<div class="list" style="margin-top:0">` + done.map(s=>{
     const lines = PLAN[s.day].ex.map(([n])=>{ const rs=(s.ex[slug(n)]||[]).filter(r=>r.done); return rs.length?`<div><span>${n}</span><span>${rs.map(r=>`${r.kg||0}×${r.reps||0}`).join(", ")}</span></div>`:""; }).join("");
-    return `<section class="card"><div class="sess"><div><div class="k">Day ${s.day} · ${PLAN[s.day].name}</div><div class="d">${longDate(s.date)}${s.bw?` · ${s.bw} kg BW`:""}</div></div>
+    return `<section class="card"><div class="sess"><div><div class="k">Week ${weekOf(s)} · Day ${s.day} · ${PLAN[s.day].name}</div><div class="d">${longDate(s.date)}${s.bw?` · ${s.bw} kg BW`:""}</div></div>
       <div class="v"><strong>${vol(s).toLocaleString("en-GB")} kg</strong>volume</div></div>
       <details><summary>Sets</summary><div class="sess-detail">${lines||"No sets ticked"}${s.fin?.done?`<div><span>Finisher</span><span>${s.fin.mins} min</span></div>`:""}${s.notes?`<div><span>Notes</span><span style="text-align:right">${esc(s.notes)}</span></div>`:""}</div>
       <div class="setbar"><button class="ghost" data-edit="${s.id}">Edit</button><button class="ghost ${confirmDel===s.id?"danger":""}" data-del="${s.id}">${confirmDel===s.id?"Tap again to delete":"Delete"}</button></div></details></section>`;
@@ -622,19 +643,27 @@ $("who").addEventListener("click", e=>{
 
 /* ---------- boot ---------- */
 function suggestDay(){
-  const last = sorted().find(s=>s.finished);
-  const open = sorted().find(s=>!s.finished);
+  const inWeek = sorted().filter(s=>weekOf(s)===week);
+  const open = inWeek.find(s=>!s.finished);
   if(open) return open.day;
-  return last ? (last.day%4)+1 : 1;
+  const next = [1,2,3,4].find(d=>!inWeek.some(s=>s.day===d && s.finished));
+  return next || 1;
 }
-renderWho(); cur = newSession(1); renderDays(); renderTrain();
+// this calendar week, or a later week if one has already been started
+function defaultWeek(){ return Math.max(calWeek(new Date().toISOString()), ...sorted().map(weekOf), 1); }
+$("weeks").addEventListener("click", e=>{
+  const b=e.target.closest("[data-w]"); if(!b) return;
+  week=+b.dataset.w; day=suggestDay(); cur=pickSession(day); setStatus("");
+  renderDays(); view==="train"?renderTrain():renderHist();
+});
+renderWho(); week=defaultWeek(); day=suggestDay(); cur = pickSession(day); renderDays(); renderTrain();
 initStore().then(state=>{
   if(fromResetLink && me) return showNewPass(false);
   if(linkError) { history.replaceState(null,"",location.pathname);
     if(state==="signin") return showAuth(linkError==="otp_expired" ? "That link has expired or was already used. Tap Forgot password? to get a new one." : "That link didn't work. Tap Forgot password? to get a new one."); }
   if(state==="signin") return showAuth();
   if(state==="notmember"){ showAuth(`${me} isn't on the members list yet. Ask Chris to add it, then sign in again.`); sb.auth.signOut(); return; }
-  renderWho(); day=suggestDay(); cur=pickSession(day); renderDays(); renderTrain();
+  renderWho(); week=defaultWeek(); day=suggestDay(); cur=pickSession(day); renderDays(); renderTrain();
   setStatus(mode==="cloud"?"Synced":"");
 });
 // pick up the other lifter's changes when you come back to the app
