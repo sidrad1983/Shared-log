@@ -478,7 +478,16 @@ function renderDays(){
     return `<button class="day" data-d="${d}" aria-pressed="${+d===day}"><b>Day ${d}</b><span>${p.name}</span>${line}</button>`;
   }).join("");
 }
+// Redraw the workout without moving the page: keep the scroll position and the box you were typing in.
 function renderTrain(){
+  const y = window.scrollY, a = document.activeElement;
+  const focusId = a && a.id && $("list").contains(a) ? a.id : null;
+  const sel = focusId && "selectionStart" in a ? [a.selectionStart, a.selectionEnd] : null;
+  drawTrain();
+  window.scrollTo(0, y);
+  if(focusId){ const el = $(focusId); if(el){ el.focus({preventScroll:true}); try{ if(sel) el.setSelectionRange(sel[0], sel[1]); }catch(e){} } }
+}
+function drawTrain(){
   const p = PLAN[day];
   $("title").textContent = `${nameOf(who)} · Day ${day} · ${p.name}`;
   const when = cur.fresh && !cur.datePicked ? new Date().toISOString() : cur.date;
